@@ -99,21 +99,21 @@ classDiagram
     class SimulatedIyzicoSdk
 
     %% Proxy relationships
-    PaymentProcessor <|.. PaymentGatewayProxy : implements (Subject)
-    PaymentGatewayProxy o--> PaymentProcessor : delegates to (RealSubject)
+    PaymentProcessor <|.. PaymentGatewayProxy : implements Subject
+    PaymentGatewayProxy o--> PaymentProcessor : delegates to RealSubject
     PaymentGatewayProxy --> AccessControlPolicy : enforces RBAC
     PaymentGatewayProxy --> RateLimiter : enforces quota
 
     %% Decorator relationships (Member 3)
-    PaymentProcessor <|.. PaymentProcessorDecorator : implements (Component)
+    PaymentProcessor <|.. PaymentProcessorDecorator : implements Component
     PaymentProcessorDecorator o--> PaymentProcessor : wraps
     PaymentProcessorDecorator <|-- LoggingDecorator
     PaymentProcessorDecorator <|-- FraudCheckDecorator
     PaymentProcessorDecorator <|-- RetryDecorator
 
     %% Core & Strategy relationships
-    PaymentProcessor <|.. CorePaymentProcessor : implements (ConcreteComponent)
-    CorePaymentProcessor o--> ProviderSelectionStrategy : uses (Context)
+    PaymentProcessor <|.. CorePaymentProcessor : implements ConcreteComponent
+    CorePaymentProcessor o--> ProviderSelectionStrategy : uses Context
     CorePaymentProcessor o--> "*" PaymentProvider : routes to
     ProviderSelectionStrategy <|.. LowestFeeStrategy
     ProviderSelectionStrategy <|.. CurrencyBasedStrategy

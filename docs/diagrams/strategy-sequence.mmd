@@ -22,7 +22,7 @@ sequenceDiagram
     Strategy->>PayPal: getReliabilityScore()
     PayPal-->>Strategy: 0.97
 
-    Note right of Strategy: Preferred provider (Stripe) is down;<br/>automatically fails over to PayPal
+    Note right of Strategy: Preferred provider (Stripe) is down - fails over to PayPal
     Strategy-->>Context: Optional.of(PayPal)
     deactivate Strategy
 
@@ -34,5 +34,5 @@ sequenceDiagram
     PayPal-->>Context: PaymentResult(SUCCESS, trace=[Adapter])
     deactivate PayPal
 
-    Note right of Context: Prepends Strategy PipelineStep<br/>trace = [Strategy, Adapter]
+    Note right of Context: Prepends Strategy PipelineStep to trace
     Context-->>Client: PaymentResult(SUCCESS, provider="PayPal", trace=[Strategy, Adapter])

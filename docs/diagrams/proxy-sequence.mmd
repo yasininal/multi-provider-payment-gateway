@@ -20,7 +20,7 @@ sequenceDiagram
         activate Real
         Real-->>Proxy: PaymentResult(SUCCESS, trace=[...])
         deactivate Real
-        Note right of Proxy: Prepends Proxy PipelineStep<br/>trace = [Proxy, ...]
+        Note right of Proxy: Prepends Proxy PipelineStep to trace
         Proxy-->>Client: PaymentResult(SUCCESS)
         deactivate Proxy
     end
@@ -33,7 +33,7 @@ sequenceDiagram
         Policy-->>Proxy: Optional.of(MERCHANT)
         Proxy->>Policy: canProcessRefund(MERCHANT)
         Policy-->>Proxy: false
-        Note right of Proxy: Blocked immediately!<br/>RealSubject is NEVER invoked
+        Note right of Proxy: Blocked immediately - RealSubject is NEVER invoked
         Proxy-->>Client: PaymentResult(BLOCKED_BY_PROXY, trace=[Proxy FAIL])
         deactivate Proxy
     end
@@ -46,7 +46,7 @@ sequenceDiagram
         Policy-->>Proxy: true (MERCHANT)
         Proxy->>Limiter: allowRequest("MERCHANT-KEY-001")
         Limiter-->>Proxy: false (limit exceeded)
-        Note right of Proxy: Blocked before hitting<br/>decorators or providers
+        Note right of Proxy: Blocked before reaching decorators or providers
         Proxy-->>Client: PaymentResult(BLOCKED_BY_PROXY, trace=[Proxy FAIL])
         deactivate Proxy
     end
