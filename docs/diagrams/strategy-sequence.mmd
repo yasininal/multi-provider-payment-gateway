@@ -1,0 +1,38 @@
+sequenceDiagram
+    autonumber
+    actor Client as Client / GUI
+    participant Context as CorePaymentProcessor (Context)
+    participant Strategy as CurrencyBasedStrategy (ConcreteStrategy)
+    participant Stripe as StripeProviderAdapter (Unavailable)
+    participant PayPal as PayPalProviderAdapter (Available)
+
+    Note over Client, Context: Runtime strategy can be swapped via setSelectionStrategy(...)
+    Client->>Context: setSelectionStrategy(new CurrencyBasedStrategy())
+    Client->>Context: processPayment(request: 100 USD)
+
+    Context->>Strategy: selectProvider(request, providers)
+    activate Strategy
+
+    Strategy->>Stripe: isAvailable()
+    Stripe-->>Strategy: false (simulated outage)
+
+    Strategy->>PayPal: isAvailable() & supportsCurrency(USD)
+    PayPal-->>Strategy: true
+
+    Strategy->>PayPal: getReliabilityScore()
+    PayPal-->>Strategy: 0.97
+
+    Note right of Strategy: Preferred provider (Stripe) is down;<br/>automatically fails over to PayPal
+    Strategy-->>Context: Optional.of(PayPal)
+    deactivate Strategy
+
+    Context->>PayPal: estimateFee(100 USD)
+    PayPal-->>Context: 3.50 USD
+
+    Context->>PayPal: charge(request)
+    activate PayPal
+    PayPal-->>Context: PaymentResult(SUCCESS, trace=[Adapter])
+    deactivate PayPal
+
+    Note right of Context: Prepends Strategy PipelineStep<br/>trace = [Strategy, Adapter]
+    Context-->>Client: PaymentResult(SUCCESS, provider="PayPal", trace=[Strategy, Adapter])

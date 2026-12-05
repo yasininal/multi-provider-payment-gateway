@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    actor Client as Client / GUI
+    participant Proxy as PaymentGatewayProxy (Proxy)
+    participant Policy as AccessControlPolicy
+    participant Limiter as RateLimiter
+    participant Real as RealSubject (Decorated / CorePaymentProcessor)
+
+    rect rgb(232, 245, 233)
+        Note over Client, Real: Scenario 1: Authorized Payment (MERCHANT within rate limit)
+        Client->>Proxy: processPayment(request with MERCHANT-KEY-001)
+        activate Proxy
+        Proxy->>Policy: resolveRole("MERCHANT-KEY-001")
+        Policy-->>Proxy: Optional.of(MERCHANT)
+        Proxy->>Policy: canProcessPayment(MERCHANT)
+        Policy-->>Proxy: true
+        Proxy->>Limiter: allowRequest("MERCHANT-KEY-001")
+        Limiter-->>Proxy: true (quota remaining)
+        Proxy->>Real: processPayment(request)
+        activate Real
+        Real-->>Proxy: PaymentResult(SUCCESS, trace=[...])
+        deactivate Real
+        Note right of Proxy: Prepends Proxy PipelineStep<br/>trace = [Proxy, ...]
+        Proxy-->>Client: PaymentResult(SUCCESS)
+        deactivate Proxy
+    end
+
+    rect rgb(255, 235, 238)
+        Note over Client, Real: Scenario 2: Unauthorized Refund (MERCHANT lacks ADMIN role)
+        Client->>Proxy: processRefund(refund with MERCHANT-KEY-001)
+        activate Proxy
+        Proxy->>Policy: resolveRole("MERCHANT-KEY-001")
+        Policy-->>Proxy: Optional.of(MERCHANT)
+        Proxy->>Policy: canProcessRefund(MERCHANT)
+        Policy-->>Proxy: false
+        Note right of Proxy: Blocked immediately!<br/>RealSubject is NEVER invoked
+        Proxy-->>Client: PaymentResult(BLOCKED_BY_PROXY, trace=[Proxy FAIL])
+        deactivate Proxy
+    end
+
+    rect rgb(255, 243, 224)
+        Note over Client, Real: Scenario 3: Rate Limit Exceeded
+        Client->>Proxy: processPayment(4th burst request)
+        activate Proxy
+        Proxy->>Policy: resolveRole & canProcessPayment
+        Policy-->>Proxy: true (MERCHANT)
+        Proxy->>Limiter: allowRequest("MERCHANT-KEY-001")
+        Limiter-->>Proxy: false (limit exceeded)
+        Note right of Proxy: Blocked before hitting<br/>decorators or providers
+        Proxy-->>Client: PaymentResult(BLOCKED_BY_PROXY, trace=[Proxy FAIL])
+        deactivate Proxy
+    end

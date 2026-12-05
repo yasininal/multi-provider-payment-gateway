@@ -1,0 +1,129 @@
+classDiagram
+    direction TB
+
+    class PaymentProcessor {
+        <<interface>>
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+    }
+
+    class PaymentProvider {
+        <<interface>>
+        +getProviderName() String
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +estimateFee(amount: BigDecimal) BigDecimal
+        +getSupportedCurrencies() Set~Currency~
+        +supportsCurrency(currency: Currency) boolean
+        +isAvailable() boolean
+        +getReliabilityScore() double
+    }
+
+    class ProviderSelectionStrategy {
+        <<interface>>
+        +getStrategyName() String
+        +selectProvider(request: PaymentRequest, providers: List~PaymentProvider~) Optional~PaymentProvider~
+    }
+
+    class CorePaymentProcessor {
+        -providers: List~PaymentProvider~
+        -selectionStrategy: ProviderSelectionStrategy
+        +setSelectionStrategy(strategy: ProviderSelectionStrategy) void
+        +getSelectionStrategy() ProviderSelectionStrategy
+        +getProviders() List~PaymentProvider~
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+    }
+
+    class LowestFeeStrategy {
+        +getStrategyName() String
+        +selectProvider(request: PaymentRequest, providers: List~PaymentProvider~) Optional~PaymentProvider~
+    }
+
+    class CurrencyBasedStrategy {
+        -currencyPreferences: Map~Currency, String~
+        +getStrategyName() String
+        +selectProvider(request: PaymentRequest, providers: List~PaymentProvider~) Optional~PaymentProvider~
+    }
+
+    class ReliabilityPriorityStrategy {
+        +getStrategyName() String
+        +selectProvider(request: PaymentRequest, providers: List~PaymentProvider~) Optional~PaymentProvider~
+    }
+
+    class ManualSelectionStrategy {
+        +getStrategyName() String
+        +selectProvider(request: PaymentRequest, providers: List~PaymentProvider~) Optional~PaymentProvider~
+    }
+
+    class PaymentGatewayProxy {
+        -realProcessor: PaymentProcessor
+        -accessControlPolicy: AccessControlPolicy
+        -rateLimiter: RateLimiter
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+    }
+
+    class AccessControlPolicy {
+        -apiKeyRoles: Map~String, UserRole~
+        +registerKey(apiKey: String, role: UserRole) void
+        +resolveRole(apiKey: String) Optional~UserRole~
+        +canProcessPayment(role: UserRole) boolean
+        +canProcessRefund(role: UserRole) boolean
+    }
+
+    class RateLimiter {
+        -maxRequests: int
+        -window: Duration
+        -clock: Clock
+        +allowRequest(apiKey: String) boolean
+        +getRemainingQuota(apiKey: String) int
+        +reset() void
+    }
+
+    class PaymentProcessorDecorator {
+        <<abstract>>
+        #wrapped: PaymentProcessor
+    }
+
+    class LoggingDecorator
+    class FraudCheckDecorator
+    class RetryDecorator
+
+    class StripeProviderAdapter
+    class PayPalProviderAdapter
+    class IyzicoProviderAdapter
+
+    class SimulatedStripeSdk
+    class SimulatedPayPalSdk
+    class SimulatedIyzicoSdk
+
+    %% Proxy relationships
+    PaymentProcessor <|.. PaymentGatewayProxy : implements (Subject)
+    PaymentGatewayProxy o--> PaymentProcessor : delegates to (RealSubject)
+    PaymentGatewayProxy --> AccessControlPolicy : enforces RBAC
+    PaymentGatewayProxy --> RateLimiter : enforces quota
+
+    %% Decorator relationships (Member 3)
+    PaymentProcessor <|.. PaymentProcessorDecorator : implements (Component)
+    PaymentProcessorDecorator o--> PaymentProcessor : wraps
+    PaymentProcessorDecorator <|-- LoggingDecorator
+    PaymentProcessorDecorator <|-- FraudCheckDecorator
+    PaymentProcessorDecorator <|-- RetryDecorator
+
+    %% Core & Strategy relationships
+    PaymentProcessor <|.. CorePaymentProcessor : implements (ConcreteComponent)
+    CorePaymentProcessor o--> ProviderSelectionStrategy : uses (Context)
+    CorePaymentProcessor o--> "*" PaymentProvider : routes to
+    ProviderSelectionStrategy <|.. LowestFeeStrategy
+    ProviderSelectionStrategy <|.. CurrencyBasedStrategy
+    ProviderSelectionStrategy <|.. ReliabilityPriorityStrategy
+    ProviderSelectionStrategy <|.. ManualSelectionStrategy
+
+    %% Adapter relationships (Member 2)
+    PaymentProvider <|.. StripeProviderAdapter
+    PaymentProvider <|.. PayPalProviderAdapter
+    PaymentProvider <|.. IyzicoProviderAdapter
+    StripeProviderAdapter --> SimulatedStripeSdk : adapts
+    PayPalProviderAdapter --> SimulatedPayPalSdk : adapts
+    IyzicoProviderAdapter --> SimulatedIyzicoSdk : adapts
