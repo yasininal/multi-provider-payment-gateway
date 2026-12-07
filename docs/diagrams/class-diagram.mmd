@@ -90,13 +90,43 @@ classDiagram
     class FraudCheckDecorator
     class RetryDecorator
 
-    class StripeProviderAdapter
-    class PayPalProviderAdapter
-    class IyzicoProviderAdapter
+    class StripeProviderAdapter {
+        -sdk: SimulatedStripeSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedStripeSdk
+    }
+    class PayPalProviderAdapter {
+        -sdk: SimulatedPayPalSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedPayPalSdk
+    }
+    class IyzicoProviderAdapter {
+        -sdk: SimulatedIyzicoSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedIyzicoSdk
+    }
 
-    class SimulatedStripeSdk
-    class SimulatedPayPalSdk
-    class SimulatedIyzicoSdk
+    class SimulatedStripeSdk {
+        +createCharge(amountInCents: int, isoCurrency: String, cardToken: String) StripeChargeResponse
+        +createRefund(chargeId: String, amountInCents: int) StripeRefundResponse
+        +setOnline(online: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
+    class SimulatedPayPalSdk {
+        +sendPayment(totalAmount: double, currencyCode: String, payerEmail: String) PayPalReceipt
+        +reversePayment(receiptId: String, amount: double) PayPalReceipt
+        +setServiceUp(serviceUp: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
+    class SimulatedIyzicoSdk {
+        +executePosPayment(price: BigDecimal, cardNo: String, installmentCount: int, currencyIso: String) IyzicoPosResult
+        +cancelOrRefund(posReferenceId: String, price: BigDecimal) IyzicoPosResult
+        +setActive(active: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
 
     %% Proxy relationships
     PaymentProcessor <|.. PaymentGatewayProxy : implements Subject

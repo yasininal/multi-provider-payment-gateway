@@ -1,0 +1,52 @@
+sequenceDiagram
+    autonumber
+    participant Core as CorePaymentProcessor (Client of Target)
+    participant Stripe as StripeProviderAdapter (Adapter)
+    participant StripeSdk as SimulatedStripeSdk (Adaptee)
+    participant PayPal as PayPalProviderAdapter (Adapter)
+    participant PayPalSdk as SimulatedPayPalSdk (Adaptee)
+
+    Note over Core, PayPalSdk: Core only knows the PaymentProvider interface (Target) and never sees SDK types
+
+    rect rgb(232, 245, 233)
+        Note over Core, StripeSdk: Scenario 1 - Normal charge (BigDecimal 100.50 USD becomes int cents)
+        Core->>Stripe: charge(PaymentRequest 100.50 USD)
+        activate Stripe
+        Stripe->>Stripe: isAvailable() is true
+        Stripe->>Stripe: toCents(100.50) = 10050
+        Stripe->>StripeSdk: createCharge(10050, "USD", "tok_4111...")
+        StripeSdk-->>Stripe: StripeChargeResponse(approved, chargeId=ch_1001)
+        Stripe->>Stripe: estimateFee(100.50) = 3.21
+        Stripe-->>Core: PaymentResult(SUCCESS, trace=[Adapter PASS])
+        deactivate Stripe
+    end
+
+    rect rgb(227, 242, 253)
+        Note over Core, PayPalSdk: Scenario 2 - Same request shape, different SDK (BigDecimal becomes double + payer e-mail)
+        Core->>PayPal: charge(PaymentRequest 100.50 EUR)
+        activate PayPal
+        PayPal->>PayPal: amount.doubleValue() = 100.5
+        PayPal->>PayPalSdk: sendPayment(100.5, "EUR", "buyer@example.com")
+        PayPalSdk-->>PayPal: PayPalReceipt(ok, receiptId=PP-5001)
+        PayPal-->>Core: PaymentResult(SUCCESS, trace=[Adapter PASS])
+        deactivate PayPal
+    end
+
+    rect rgb(255, 235, 238)
+        Note over Core, StripeSdk: Scenario 3 - Simulated outage (setOnline(false))
+        Core->>Stripe: charge(PaymentRequest)
+        activate Stripe
+        Stripe->>Stripe: isAvailable() is false
+        Note right of Stripe: SDK is never called
+        Stripe-->>Core: PaymentResult(PROVIDER_ERROR, trace=[Adapter FAIL])
+        deactivate Stripe
+    end
+
+    rect rgb(255, 243, 224)
+        Note over Core, StripeSdk: Scenario 4 - Transient failure (setFailNextAttempts(1))
+        Core->>Stripe: charge(PaymentRequest)
+        Stripe->>StripeSdk: createCharge(...)
+        StripeSdk-->>Stripe: StripeChargeResponse(failed, network error)
+        Stripe-->>Core: PaymentResult(PROVIDER_ERROR, trace=[Adapter FAIL])
+        Note over Core, Stripe: RetryDecorator treats PROVIDER_ERROR as retryable, DECLINED as final
+    end

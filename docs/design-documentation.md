@@ -34,7 +34,7 @@ Our **Multi-Provider Payment Gateway** solves these problems through a clean, la
 
 ## 3. Overall System Class Diagram
 
-*(Source file: `docs/diagrams/class-diagram.mmd` — Member 2 will update the Adapter/SDK method signatures once `feat/adapters` is merged.)*
+*(Source file: `docs/diagrams/class-diagram.mmd`)*
 
 ```mermaid
 classDiagram
@@ -97,13 +97,43 @@ classDiagram
     class FraudCheckDecorator
     class RetryDecorator
 
-    class StripeProviderAdapter
-    class PayPalProviderAdapter
-    class IyzicoProviderAdapter
+    class StripeProviderAdapter {
+        -sdk: SimulatedStripeSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedStripeSdk
+    }
+    class PayPalProviderAdapter {
+        -sdk: SimulatedPayPalSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedPayPalSdk
+    }
+    class IyzicoProviderAdapter {
+        -sdk: SimulatedIyzicoSdk
+        +charge(request: PaymentRequest) PaymentResult
+        +refund(request: RefundRequest) PaymentResult
+        +getSdk() SimulatedIyzicoSdk
+    }
 
-    class SimulatedStripeSdk
-    class SimulatedPayPalSdk
-    class SimulatedIyzicoSdk
+    class SimulatedStripeSdk {
+        +createCharge(amountInCents: int, isoCurrency: String, cardToken: String) StripeChargeResponse
+        +createRefund(chargeId: String, amountInCents: int) StripeRefundResponse
+        +setOnline(online: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
+    class SimulatedPayPalSdk {
+        +sendPayment(totalAmount: double, currencyCode: String, payerEmail: String) PayPalReceipt
+        +reversePayment(receiptId: String, amount: double) PayPalReceipt
+        +setServiceUp(serviceUp: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
+    class SimulatedIyzicoSdk {
+        +executePosPayment(price: BigDecimal, cardNo: String, installmentCount: int, currencyIso: String) IyzicoPosResult
+        +cancelOrRefund(posReferenceId: String, price: BigDecimal) IyzicoPosResult
+        +setActive(active: boolean) void
+        +setFailNextAttempts(attempts: int) void
+    }
 
     PaymentProcessor <|.. PaymentGatewayProxy
     PaymentGatewayProxy o--> PaymentProcessor
@@ -264,12 +294,89 @@ sequenceDiagram
 
 ---
 
-### 4.3 Adapter Pattern — Unifying Simulated Provider SDKs *(Member 2 — To Be Finalized After Merge)*
+### 4.3 Adapter Pattern — Unifying Simulated Provider SDKs
 
-> **[TODO — Member 2]:** Complete this section after merging `feat/adapters`:
-> - Document the incompatible method signatures of `SimulatedStripeSdk`, `SimulatedPayPalSdk`, and `SimulatedIyzicoSdk`.
-> - Embed `docs/diagrams/adapter-sequence.mmd`.
-> - Complete the Trade-off Analysis (Object Adapter vs. Class Adapter vs. modifying SDKs directly; costs of wrapper classes and mapping boilerplate).
+#### Why It Was Chosen
+Every payment provider ships its own SDK, and the three simulated SDKs in this project are deliberately incompatible. Without an adapter layer, `CorePaymentProcessor` and every routing strategy would need provider-specific `if-else` code for each SDK. The Adapter pattern converts each SDK (`Adaptee`) into the single `PaymentProvider` interface (`Target`), so the rest of the system works with one contract only.
+
+| Aspect | `SimulatedStripeSdk` | `SimulatedPayPalSdk` | `SimulatedIyzicoSdk` |
+|---|---|---|---|
+| Charge method | `createCharge(int amountInCents, String isoCurrency, String cardToken)` | `sendPayment(double totalAmount, String currencyCode, String payerEmail)` | `executePosPayment(BigDecimal price, String cardNo, int installmentCount, String currencyIso)` |
+| Refund method | `createRefund(String chargeId, int amountInCents)` | `reversePayment(String receiptId, double amount)` | `cancelOrRefund(String posReferenceId, BigDecimal price)` |
+| Money type | `int` cents | `double` | `BigDecimal` |
+| Payer identity | card token (`tok_` + card number) | payer e-mail | raw card number + installment count |
+| Return type | `StripeChargeResponse`, `StripeRefundResponse` | `PayPalReceipt` | `IyzicoPosResult` |
+| Outage switch | `setOnline(boolean)` | `setServiceUp(boolean)` | `setActive(boolean)` |
+
+Each adapter (`StripeProviderAdapter`, `PayPalProviderAdapter`, `IyzicoProviderAdapter`) implements `PaymentProvider` and performs four jobs: (1) converts the domain `PaymentRequest` / `RefundRequest` into the SDK's units and parameters, (2) calls the SDK, (3) maps the SDK-specific response into a unified `PaymentResult`, and (4) appends an `Adapter` `PipelineStep` that records the conversion (for example `Adapted BigDecimal -> 10050 cents`), which the GUI shows in the live trace.
+
+Error mapping is part of the adapter's responsibility. Outages and transient network failures become `PaymentStatus.PROVIDER_ERROR`, which `RetryDecorator` may retry. Card rejections, an unsupported currency, a missing PayPal payer e-mail, or an invalid installment count become `PaymentStatus.DECLINED`, which must never be retried. Each adapter also exposes `getSdk()` so the GUI and tests can toggle the outage and transient-failure simulation switches.
+
+#### Sequence Diagram (Adapter)
+*(Source file: `docs/diagrams/adapter-sequence.mmd`)*
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Core as CorePaymentProcessor (Client of Target)
+    participant Stripe as StripeProviderAdapter (Adapter)
+    participant StripeSdk as SimulatedStripeSdk (Adaptee)
+    participant PayPal as PayPalProviderAdapter (Adapter)
+    participant PayPalSdk as SimulatedPayPalSdk (Adaptee)
+
+    Note over Core, PayPalSdk: Core only knows the PaymentProvider interface (Target) and never sees SDK types
+
+    rect rgb(232, 245, 233)
+        Note over Core, StripeSdk: Scenario 1 - Normal charge (BigDecimal 100.50 USD becomes int cents)
+        Core->>Stripe: charge(PaymentRequest 100.50 USD)
+        activate Stripe
+        Stripe->>Stripe: isAvailable() is true
+        Stripe->>Stripe: toCents(100.50) = 10050
+        Stripe->>StripeSdk: createCharge(10050, "USD", "tok_4111...")
+        StripeSdk-->>Stripe: StripeChargeResponse(approved, chargeId=ch_1001)
+        Stripe->>Stripe: estimateFee(100.50) = 3.21
+        Stripe-->>Core: PaymentResult(SUCCESS, trace=[Adapter PASS])
+        deactivate Stripe
+    end
+
+    rect rgb(227, 242, 253)
+        Note over Core, PayPalSdk: Scenario 2 - Same request shape, different SDK (BigDecimal becomes double + payer e-mail)
+        Core->>PayPal: charge(PaymentRequest 100.50 EUR)
+        activate PayPal
+        PayPal->>PayPal: amount.doubleValue() = 100.5
+        PayPal->>PayPalSdk: sendPayment(100.5, "EUR", "buyer@example.com")
+        PayPalSdk-->>PayPal: PayPalReceipt(ok, receiptId=PP-5001)
+        PayPal-->>Core: PaymentResult(SUCCESS, trace=[Adapter PASS])
+        deactivate PayPal
+    end
+
+    rect rgb(255, 235, 238)
+        Note over Core, StripeSdk: Scenario 3 - Simulated outage (setOnline(false))
+        Core->>Stripe: charge(PaymentRequest)
+        activate Stripe
+        Stripe->>Stripe: isAvailable() is false
+        Note right of Stripe: SDK is never called
+        Stripe-->>Core: PaymentResult(PROVIDER_ERROR, trace=[Adapter FAIL])
+        deactivate Stripe
+    end
+
+    rect rgb(255, 243, 224)
+        Note over Core, StripeSdk: Scenario 4 - Transient failure (setFailNextAttempts(1))
+        Core->>Stripe: charge(PaymentRequest)
+        Stripe->>StripeSdk: createCharge(...)
+        StripeSdk-->>Stripe: StripeChargeResponse(failed, network error)
+        Stripe-->>Core: PaymentResult(PROVIDER_ERROR, trace=[Adapter FAIL])
+        Note over Core, Stripe: RetryDecorator treats PROVIDER_ERROR as retryable, DECLINED as final
+    end
+```
+
+#### Trade-off Analysis
+- **Alternatives Considered:**
+  1. *Modifying the SDKs to implement `PaymentProvider` directly:* Not realistic for third-party SDKs, because their source is not ours to change. Even for our simulated SDKs it would couple vendor-specific code to our domain model and break the point of simulating independent vendors.
+  2. *Class Adapter (inheriting from each SDK and implementing `PaymentProvider`):* Java has no multiple inheritance of classes, and it would bind each adapter to one concrete SDK class and expose the SDK's full public API through the adapter. We use an Object Adapter (composition) instead, which also lets tests inject a pre-configured SDK through the constructor.
+  3. *Provider-specific `if-else` or `switch` blocks inside `CorePaymentProcessor`:* Simple for one or two providers, but every new provider forces edits in the core and in every strategy, violating the Open/Closed Principle.
+- **Why Adapter Was Preferred:** Adding a new provider means adding one adapter class and registering it in the provider list. Nothing in `CorePaymentProcessor`, the strategies, the decorators, or the proxy changes. Unit conversion and error mapping live in exactly one place per provider, and each adapter is testable in isolation (`AdapterTest`).
+- **Costs Introduced:** Three extra wrapper classes plus mapping boilerplate (money conversion, status mapping, trace steps) that is partly duplicated across adapters. Conversions can lose information: `BigDecimal` to `double` for PayPal can introduce floating-point representation error, and Stripe's cents require rounding to two decimals (`HALF_UP`), so currencies with different minor units would need extra handling. A thin adapter also cannot hide capabilities that exist only in one SDK, such as Iyzico installments, which other providers simply ignore.
 
 ---
 
