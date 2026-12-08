@@ -194,7 +194,7 @@ class AdapterTest {
         PaymentResult tooMuch = stripe.refund(refundOf(charge, new BigDecimal("60.00")));
 
         assertFalse(tooMuch.isSuccess());
-        assertEquals(PaymentStatus.PROVIDER_ERROR, tooMuch.getStatus());
+        assertEquals(PaymentStatus.DECLINED, tooMuch.getStatus(), "a permanent rejection must not be retryable");
     }
 
     @Test
@@ -202,7 +202,41 @@ class AdapterTest {
         RefundRequest bogus = new RefundRequest("ADMIN-KEY-001", "ch_does_not_exist", "Stripe",
                 new BigDecimal("10.00"), Currency.USD, "test");
 
-        assertFalse(stripe.refund(bogus).isSuccess());
+        PaymentResult result = stripe.refund(bogus);
+        assertFalse(result.isSuccess());
+        assertEquals(PaymentStatus.DECLINED, result.getStatus());
+    }
+
+    @Test
+    void doubleRefundIsDeclinedByEveryProvider() {
+        PaymentResult s = stripe.charge(request("50.00", Currency.USD, VALID_CARD, 1));
+        PaymentResult p = paypal.charge(request("50.00", Currency.USD, VALID_CARD, 1));
+        PaymentResult i = iyzico.charge(request("50.00", Currency.TRY, VALID_CARD, 1));
+
+        stripe.refund(refundOf(s, new BigDecimal("50.00")));
+        paypal.refund(refundOf(p, new BigDecimal("50.00")));
+        iyzico.refund(refundOf(i, new BigDecimal("50.00")));
+
+        assertEquals(PaymentStatus.DECLINED, stripe.refund(refundOf(s, new BigDecimal("50.00"))).getStatus());
+        assertEquals(PaymentStatus.DECLINED, paypal.refund(refundOf(p, new BigDecimal("50.00"))).getStatus());
+        assertEquals(PaymentStatus.DECLINED, iyzico.refund(refundOf(i, new BigDecimal("50.00"))).getStatus());
+    }
+
+    @Test
+    void transientRefundFailureStaysRetryable() {
+        PaymentResult charge = stripe.charge(request("20.00", Currency.USD, VALID_CARD, 1));
+        stripe.getSdk().setFailNextAttempts(1);
+
+        assertEquals(PaymentStatus.PROVIDER_ERROR, stripe.refund(refundOf(charge, new BigDecimal("20.00"))).getStatus());
+        assertEquals(PaymentStatus.REFUNDED, stripe.refund(refundOf(charge, new BigDecimal("20.00"))).getStatus());
+    }
+
+    @Test
+    void stripeDeclinesAmountThatOverflowsIntCents() {
+        PaymentResult result = stripe.charge(request("30000000.00", Currency.USD, VALID_CARD, 1));
+
+        assertEquals(PaymentStatus.DECLINED, result.getStatus());
+        assertFalse(result.getTrace().get(0).passed());
     }
 
     // ---------- Outage simulation ----------

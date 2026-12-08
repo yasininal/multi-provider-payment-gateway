@@ -57,6 +57,32 @@ mvn test
 mvn clean package
 ```
 
+## Run the Swing GUI
+
+```bash
+# Option 1: run directly with Maven
+mvn compile exec:java
+
+# Option 2: run the packaged JAR
+mvn clean package
+java -jar target/multi-provider-payment-gateway-1.0.0-SNAPSHOT.jar
+```
+
+**Left panel:** payment form, demo presets, API key / role (Proxy), routing strategy (Strategy), decorator checkboxes (Decorator), provider outage and transient-failure switches (Adapter).
+**Right panel:** live colored pipeline trace, transaction history table (select a row → *Refund Selected*), and the masked audit log written by `LoggingDecorator`.
+
+### Demo Scenarios
+
+| Scenario | How to trigger | Expected result |
+|---|---|---|
+| Normal payment | Preset *Normal payment*, `MERCHANT` key | `SUCCESS`, trace `Proxy → FraudCheck → Retry → Strategy → Adapter → Logging` |
+| Fraud blocking | Preset *Fraud: amount over limit* / *blacklisted card* / *blacklisted e-mail* | `BLOCKED_BY_FRAUD`, provider never called |
+| Declined card | Preset *Declined card* (card ends with `0002`) | `DECLINED`, Retry stops after 1 attempt |
+| Auto-retry | *Fail next 2 call(s) of Stripe*, then pay in USD | `SUCCESS` after 3 attempts (turn *Auto-Retry* off to see `PROVIDER_ERROR`) |
+| Outage failover | Tick *Stripe Outage*, pay in USD with *Currency-Based* | Routed to another provider |
+| Unauthorized refund | Pay, select row, switch key to `MERCHANT`, *Refund Selected* | `BLOCKED_BY_PROXY` (switch to `ADMIN` → `REFUNDED`) |
+| Rate limit | Click *Process Payment* 6 times within 10 s | 6th request `BLOCKED_BY_PROXY`; *Reset Rate Limit* clears it |
+
 ## Simulated Demo Credentials
 
 | Role | Simulated API Key | Permissions |

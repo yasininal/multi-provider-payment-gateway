@@ -91,11 +91,27 @@ classDiagram
     class PaymentProcessorDecorator {
         <<abstract>>
         #wrapped: PaymentProcessor
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
     }
 
-    class LoggingDecorator
-    class FraudCheckDecorator
-    class RetryDecorator
+    class LoggingDecorator {
+        -auditLogs: List~String~
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+        +getAuditLogs() List~String~
+    }
+    class FraudCheckDecorator {
+        -amountLimit: BigDecimal
+        -blacklistedCardPrefixes: Set~String~
+        -blacklistedEmails: Set~String~
+        +processPayment(request: PaymentRequest) PaymentResult
+    }
+    class RetryDecorator {
+        -maxRetries: int
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+    }
 
     class StripeProviderAdapter {
         -sdk: SimulatedStripeSdk
@@ -310,7 +326,7 @@ Every payment provider ships its own SDK, and the three simulated SDKs in this p
 
 Each adapter (`StripeProviderAdapter`, `PayPalProviderAdapter`, `IyzicoProviderAdapter`) implements `PaymentProvider` and performs four jobs: (1) converts the domain `PaymentRequest` / `RefundRequest` into the SDK's units and parameters, (2) calls the SDK, (3) maps the SDK-specific response into a unified `PaymentResult`, and (4) appends an `Adapter` `PipelineStep` that records the conversion (for example `Adapted BigDecimal -> 10050 cents`), which the GUI shows in the live trace.
 
-Error mapping is part of the adapter's responsibility. Outages and transient network failures become `PaymentStatus.PROVIDER_ERROR`, which `RetryDecorator` may retry. Card rejections, an unsupported currency, a missing PayPal payer e-mail, or an invalid installment count become `PaymentStatus.DECLINED`, which must never be retried. Each adapter also exposes `getSdk()` so the GUI and tests can toggle the outage and transient-failure simulation switches.
+Error mapping is part of the adapter's responsibility. Outages and transient network failures become `PaymentStatus.PROVIDER_ERROR`, which `RetryDecorator` may retry. Card rejections, an unsupported currency, a missing PayPal payer e-mail, an invalid installment count, an amount that does not fit Stripe's `int` cents, and permanently rejected refunds (unknown transaction, refund exceeding the remaining amount) become `PaymentStatus.DECLINED`, which must never be retried. Each adapter also exposes `getSdk()` so the GUI and tests can toggle the outage and transient-failure simulation switches.
 
 #### Sequence Diagram (Adapter)
 *(Source file: `docs/diagrams/adapter-sequence.mmd`)*
@@ -380,12 +396,108 @@ sequenceDiagram
 
 ---
 
-### 4.4 Decorator Pattern — Composable Cross-Cutting Pipeline *(Member 3 — To Be Finalized After Merge)*
+### 4.4 Decorator Pattern — Composable Cross-Cutting Pipeline
 
-> **[TODO — Member 3]:** Complete this section after merging `feat/decorators-gui`:
-> - Document `PaymentProcessorDecorator`, `LoggingDecorator`, `FraudCheckDecorator`, and `RetryDecorator`.
-> - Embed `docs/diagrams/decorator-sequence.mmd`.
-> - Complete the Trade-off Analysis (Decorator vs. Inheritance hierarchy vs. Chain of Responsibility; ordering sensitivity such as putting `FraudCheck` outside `Retry` so fraudulent transactions are never retried).
+#### Why It Was Chosen
+A payment gateway needs several behaviours around the core payment logic that have nothing to do with routing or provider APIs: an audit trail, fraud screening, and automatic retry of transient provider failures. Each of these must be switchable on its own (the GUI exposes one checkbox per behaviour) and they must combine freely. Hardcoding them inside `CorePaymentProcessor` would mix unrelated responsibilities into one class and make each behaviour impossible to turn off independently. Subclassing would need one class per combination (`LoggingFraudRetryProcessor`, `LoggingRetryProcessor`, ...): 2^3 = 8 classes for three behaviours, doubling with every new one.
+
+The Decorator pattern wraps the `PaymentProcessor` (`Component`) with small objects that implement the same interface. Every decorator adds one behaviour and then delegates to the object it wraps, so the chain can be assembled at runtime in any combination and order.
+
+| Class | GoF Role | Behaviour |
+|---|---|---|
+| `PaymentProcessor` | `Component` | Common interface (`processPayment`, `processRefund`), shared with the Proxy |
+| `CorePaymentProcessor` | `ConcreteComponent` | Strategy routing + adapter call |
+| `PaymentProcessorDecorator` | `Decorator` (abstract) | Holds `wrapped` (non-null) and forwards both operations by default |
+| `LoggingDecorator` | `ConcreteDecorator` | Writes `START`/`END` audit lines with `getMaskedCardNumber()` only, measures time with `System.nanoTime()`, appends a `Logging` step. The audit list can be shared, so logs survive when the GUI rebuilds the chain |
+| `FraudCheckDecorator` | `ConcreteDecorator` | Blocks amounts above `10000`, cards starting with `6666` and the e-mail `fraud@bad.com`. A risky payment returns `BLOCKED_BY_FRAUD` **without calling** the wrapped component. Refunds pass through (already ADMIN-only via the Proxy) |
+| `RetryDecorator` | `ConcreteDecorator` | Re-invokes the wrapped component while the result is `PROVIDER_ERROR`, up to `maxRetries` (default 3). `SUCCESS`, `DECLINED`, `BLOCKED_BY_FRAUD` stop immediately. Records the attempt count as a step. Applies to refunds as well |
+
+The composition root `GatewayService` builds the chain for each request from the GUI checkboxes:
+
+```text
+PaymentGatewayProxy -> [LoggingDecorator] -> [FraudCheckDecorator] -> [RetryDecorator] -> CorePaymentProcessor
+```
+
+Because `PaymentResult` is immutable, decorators never mutate it. They return a copy with `withPrependedStep(...)` (FraudCheck, Retry: steps executed before delegating) or `withAppendedStep(...)` (Logging: completion step). A typical trace in the GUI therefore reads `Proxy → FraudCheck → Retry → Strategy → Adapter → Logging`.
+
+#### Sequence Diagram (Decorator)
+*(Source file: `docs/diagrams/decorator-sequence.mmd`)*
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Proxy as PaymentGatewayProxy (Client of Component)
+    participant Log as LoggingDecorator (ConcreteDecorator)
+    participant Fraud as FraudCheckDecorator (ConcreteDecorator)
+    participant Retry as RetryDecorator (ConcreteDecorator)
+    participant Core as CorePaymentProcessor (ConcreteComponent)
+
+    Note over Proxy, Core: Chain assembled per request from GUI checkboxes: Logging(FraudCheck(Retry(Core)))
+
+    rect rgb(232, 245, 233)
+        Note over Proxy, Core: Scenario 1 - Safe payment, transient failure recovered by Retry
+        Proxy->>Log: processPayment(request)
+        activate Log
+        Log->>Log: audit "PAYMENT START" with masked card, start timer
+        Log->>Fraud: processPayment(request)
+        activate Fraud
+        Fraud->>Fraud: detectRisk(request) is empty
+        Fraud->>Retry: processPayment(request)
+        activate Retry
+        Retry->>Core: processPayment(request) attempt 1
+        Core-->>Retry: PaymentResult(PROVIDER_ERROR)
+        Note right of Retry: PROVIDER_ERROR is retryable
+        Retry->>Core: processPayment(request) attempt 2
+        Core-->>Retry: PaymentResult(SUCCESS, trace=[Strategy, Adapter])
+        Retry-->>Fraud: result with prepended Retry step (recovered on attempt 2/4)
+        deactivate Retry
+        Fraud-->>Log: result with prepended FraudCheck step (Risk score OK)
+        deactivate Fraud
+        Log->>Log: audit "PAYMENT END", elapsed ms
+        Log-->>Proxy: result with appended Logging step
+        deactivate Log
+    end
+
+    rect rgb(255, 235, 238)
+        Note over Proxy, Core: Scenario 2 - Fraudulent payment (amount over 10000 or blacklisted card or e-mail)
+        Proxy->>Log: processPayment(request)
+        activate Log
+        Log->>Fraud: processPayment(request)
+        activate Fraud
+        Fraud->>Fraud: detectRisk(request) returns reason
+        Note right of Fraud: Short-circuit - Retry and Core are never called
+        Fraud-->>Log: PaymentResult(BLOCKED_BY_FRAUD, trace=[FraudCheck FAIL])
+        deactivate Fraud
+        Log->>Log: audit "PAYMENT END BLOCKED_BY_FRAUD"
+        Log-->>Proxy: result with appended Logging step
+        deactivate Log
+    end
+
+    rect rgb(255, 243, 224)
+        Note over Proxy, Core: Scenario 3 - Card declined (final outcome, never retried)
+        Proxy->>Log: processPayment(request)
+        Log->>Fraud: processPayment(request)
+        Fraud->>Retry: processPayment(request)
+        Retry->>Core: processPayment(request) attempt 1
+        Core-->>Retry: PaymentResult(DECLINED)
+        Note right of Retry: DECLINED is final, stop after 1 attempt
+        Retry-->>Fraud: result with Retry step
+        Fraud-->>Log: result with FraudCheck step
+        Log-->>Proxy: result with Logging step
+    end
+```
+
+#### Trade-off Analysis
+- **Alternatives Considered:**
+  1. *Inheritance hierarchy (subclassing `CorePaymentProcessor`):* Each behaviour combination becomes a separate subclass, causing class explosion, and the combination is fixed at compile time. The GUI requirement of toggling checkboxes per request cannot be met without instantiating different subclasses for every combination.
+  2. *Chain of Responsibility (handler list):* Also composes behaviours, but a CoR handler typically decides whether to *handle or pass* a request, and handlers do not naturally post-process the response on the way back. Our behaviours wrap the call (Logging measures before and after, Retry re-invokes the inner call several times), which matches the Decorator's "same interface, wrap and delegate" structure better. Decorators also keep the `PaymentProcessor` type, so the Proxy can wrap a decorated chain without knowing it is decorated.
+  3. *Boolean flags inside `CorePaymentProcessor` (`if (loggingEnabled) ...`):* Simplest to write, but violates the Single Responsibility and Open/Closed principles: every new concern means editing the core, and the concerns cannot be unit tested in isolation.
+- **Why Decorator Was Preferred:** Each concern lives in one small class with its own tests (`DecoratorTest`), new concerns are added without touching existing code, and any subset can be combined at runtime. The Proxy and Decorator share the `PaymentProcessor` interface, so the whole pipeline is built from interchangeable layers.
+- **Costs Introduced:**
+  - *Ordering sensitivity:* The same decorators in a different order behave differently. `FraudCheck` must sit **outside** `Retry` so a fraudulent payment is rejected once and never retried, and `Logging` is outermost so even fraud-blocked requests are audited. If `Retry` wrapped `FraudCheck`, every retry would repeat the fraud check, and if `Logging` were innermost, blocked payments would leave no audit line. The order is therefore fixed in one place (`GatewayService.buildPipeline`) rather than left to callers.
+  - *Many small objects and deeper call stacks:* A request passes through up to five `PaymentProcessor` layers, which makes debugging harder. The `PipelineStep` trace mitigates this by showing exactly which layer did what.
+  - *Identity and type checks break:* A decorated processor is not an instance of `CorePaymentProcessor`, so code cannot call core-specific methods (such as `setSelectionStrategy`) through the chain. `GatewayService` keeps a direct reference to the core for that purpose.
+  - *Retry is only safe for idempotent failures:* Retrying `PROVIDER_ERROR` assumes the failed attempt did not charge the card. Our simulated SDKs guarantee this. A real system would need idempotency keys.
 
 ---
 

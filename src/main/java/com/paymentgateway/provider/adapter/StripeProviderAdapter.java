@@ -60,6 +60,10 @@ public class StripeProviderAdapter implements PaymentProvider {
                     "Unsupported currency", "Stripe does not support " + request.getCurrency());
         }
 
+        if (!fitsInCents(request.getAmount())) {
+            return failure(PaymentStatus.DECLINED, request.getAmount(), request.getCurrency(),
+                    "Amount exceeds Stripe limit", "Amount " + request.getAmount() + " does not fit Stripe's int cents API");
+        }
         int cents = toCents(request.getAmount());
         StripeChargeResponse resp;
         try {
@@ -87,6 +91,10 @@ public class StripeProviderAdapter implements PaymentProvider {
                     "Stripe outage", "Stripe SDK is currently offline");
         }
 
+        if (!fitsInCents(request.getAmount())) {
+            return failure(PaymentStatus.DECLINED, request.getAmount(), request.getCurrency(),
+                    "Amount exceeds Stripe limit", "Amount " + request.getAmount() + " does not fit Stripe's int cents API");
+        }
         int cents = toCents(request.getAmount());
         StripeRefundResponse resp;
         try {
@@ -102,8 +110,8 @@ public class StripeProviderAdapter implements PaymentProvider {
             return PaymentResult.refunded(resp.refundId(), NAME, request.getAmount(),
                     request.getCurrency(), "Refunded by Stripe", List.of(step));
         }
-        return failure(PaymentStatus.PROVIDER_ERROR, request.getAmount(), request.getCurrency(),
-                resp.errorMessage(), resp.errorMessage());
+        PaymentStatus status = resp.declined() ? PaymentStatus.DECLINED : PaymentStatus.PROVIDER_ERROR;
+        return failure(status, request.getAmount(), request.getCurrency(), resp.errorMessage(), resp.errorMessage());
     }
 
     @Override
@@ -124,6 +132,13 @@ public class StripeProviderAdapter implements PaymentProvider {
     @Override
     public double getReliabilityScore() {
         return 0.99;
+    }
+
+    private static final BigDecimal MAX_CENTS = BigDecimal.valueOf(Integer.MAX_VALUE);
+
+    /** Stripe's SDK takes int cents, so amounts above ~21.47 million cannot be represented. */
+    private static boolean fitsInCents(BigDecimal amount) {
+        return amount.setScale(2, RoundingMode.HALF_UP).movePointRight(2).compareTo(MAX_CENTS) <= 0;
     }
 
     private static int toCents(BigDecimal amount) {

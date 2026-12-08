@@ -102,8 +102,8 @@ public class IyzicoProviderAdapter implements PaymentProvider {
             return PaymentResult.refunded(result.posReferenceId(), NAME, request.getAmount(),
                     request.getCurrency(), "Refunded by Iyzico", List.of(step));
         }
-        return failure(PaymentStatus.PROVIDER_ERROR, request.getAmount(), request.getCurrency(),
-                result.errorText(), result.errorText());
+        PaymentStatus status = result.bankRejected() ? PaymentStatus.DECLINED : PaymentStatus.PROVIDER_ERROR;
+        return failure(status, request.getAmount(), request.getCurrency(), result.errorText(), result.errorText());
     }
 
     @Override

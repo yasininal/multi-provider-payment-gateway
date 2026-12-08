@@ -41,6 +41,28 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.5.2</version>
             </plugin>
+            <!-- `java -jar target/multi-provider-payment-gateway-1.0.0-SNAPSHOT.jar` launches the Swing GUI -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>com.paymentgateway.ui.Main</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+            <!-- `mvn compile exec:java` launches the Swing GUI -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <mainClass>com.paymentgateway.ui.Main</mainClass>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
 </project>
