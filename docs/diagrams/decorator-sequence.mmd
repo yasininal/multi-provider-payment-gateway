@@ -1,0 +1,61 @@
+sequenceDiagram
+    autonumber
+    participant Proxy as PaymentGatewayProxy (Client of Component)
+    participant Log as LoggingDecorator (ConcreteDecorator)
+    participant Fraud as FraudCheckDecorator (ConcreteDecorator)
+    participant Retry as RetryDecorator (ConcreteDecorator)
+    participant Core as CorePaymentProcessor (ConcreteComponent)
+
+    Note over Proxy, Core: Chain assembled per request from GUI checkboxes: Logging(FraudCheck(Retry(Core)))
+
+    rect rgb(232, 245, 233)
+        Note over Proxy, Core: Scenario 1 - Safe payment, transient failure recovered by Retry
+        Proxy->>Log: processPayment(request)
+        activate Log
+        Log->>Log: audit "PAYMENT START" with masked card, start timer
+        Log->>Fraud: processPayment(request)
+        activate Fraud
+        Fraud->>Fraud: detectRisk(request) is empty
+        Fraud->>Retry: processPayment(request)
+        activate Retry
+        Retry->>Core: processPayment(request) attempt 1
+        Core-->>Retry: PaymentResult(PROVIDER_ERROR)
+        Note right of Retry: PROVIDER_ERROR is retryable
+        Retry->>Core: processPayment(request) attempt 2
+        Core-->>Retry: PaymentResult(SUCCESS, trace=[Strategy, Adapter])
+        Retry-->>Fraud: result with prepended Retry step (recovered on attempt 2/4)
+        deactivate Retry
+        Fraud-->>Log: result with prepended FraudCheck step (Risk score OK)
+        deactivate Fraud
+        Log->>Log: audit "PAYMENT END", elapsed ms
+        Log-->>Proxy: result with appended Logging step
+        deactivate Log
+    end
+
+    rect rgb(255, 235, 238)
+        Note over Proxy, Core: Scenario 2 - Fraudulent payment (amount over 10000 or blacklisted card or e-mail)
+        Proxy->>Log: processPayment(request)
+        activate Log
+        Log->>Fraud: processPayment(request)
+        activate Fraud
+        Fraud->>Fraud: detectRisk(request) returns reason
+        Note right of Fraud: Short-circuit - Retry and Core are never called
+        Fraud-->>Log: PaymentResult(BLOCKED_BY_FRAUD, trace=[FraudCheck FAIL])
+        deactivate Fraud
+        Log->>Log: audit "PAYMENT END BLOCKED_BY_FRAUD"
+        Log-->>Proxy: result with appended Logging step
+        deactivate Log
+    end
+
+    rect rgb(255, 243, 224)
+        Note over Proxy, Core: Scenario 3 - Card declined (final outcome, never retried)
+        Proxy->>Log: processPayment(request)
+        Log->>Fraud: processPayment(request)
+        Fraud->>Retry: processPayment(request)
+        Retry->>Core: processPayment(request) attempt 1
+        Core-->>Retry: PaymentResult(DECLINED)
+        Note right of Retry: DECLINED is final, stop after 1 attempt
+        Retry-->>Fraud: result with Retry step
+        Fraud-->>Log: result with FraudCheck step
+        Log-->>Proxy: result with Logging step
+    end

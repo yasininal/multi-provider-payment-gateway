@@ -84,11 +84,27 @@ classDiagram
     class PaymentProcessorDecorator {
         <<abstract>>
         #wrapped: PaymentProcessor
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
     }
 
-    class LoggingDecorator
-    class FraudCheckDecorator
-    class RetryDecorator
+    class LoggingDecorator {
+        -auditLogs: List~String~
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+        +getAuditLogs() List~String~
+    }
+    class FraudCheckDecorator {
+        -amountLimit: BigDecimal
+        -blacklistedCardPrefixes: Set~String~
+        -blacklistedEmails: Set~String~
+        +processPayment(request: PaymentRequest) PaymentResult
+    }
+    class RetryDecorator {
+        -maxRetries: int
+        +processPayment(request: PaymentRequest) PaymentResult
+        +processRefund(request: RefundRequest) PaymentResult
+    }
 
     class StripeProviderAdapter {
         -sdk: SimulatedStripeSdk
