@@ -35,14 +35,14 @@ public class SimulatedStripeSdk {
     public StripeRefundResponse createRefund(String chargeId, int amountInCents) {
         ensureOnline();
         if (consumeTransientFailure()) {
-            return StripeRefundResponse.failed("Stripe network error (simulated transient failure)");
+            return StripeRefundResponse.failed("Stripe network error (simulated transient failure)", false);
         }
         Integer remaining = refundableCents.get(chargeId);
         if (remaining == null) {
-            return StripeRefundResponse.failed("No such charge: " + chargeId);
+            return StripeRefundResponse.failed("No such charge: " + chargeId, true);
         }
         if (amountInCents > remaining) {
-            return StripeRefundResponse.failed("Refund amount exceeds remaining charge amount");
+            return StripeRefundResponse.failed("Refund amount exceeds remaining charge amount", true);
         }
         refundableCents.put(chargeId, remaining - amountInCents);
         return StripeRefundResponse.succeeded("re_" + sequence.incrementAndGet());

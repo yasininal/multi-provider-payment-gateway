@@ -100,8 +100,8 @@ public class PayPalProviderAdapter implements PaymentProvider {
             return PaymentResult.refunded(receipt.receiptId(), NAME, request.getAmount(),
                     request.getCurrency(), "Refunded by PayPal", List.of(step));
         }
-        return failure(PaymentStatus.PROVIDER_ERROR, request.getAmount(), request.getCurrency(),
-                receipt.failureReason(), receipt.failureReason());
+        PaymentStatus status = receipt.rejected() ? PaymentStatus.DECLINED : PaymentStatus.PROVIDER_ERROR;
+        return failure(status, request.getAmount(), request.getCurrency(), receipt.failureReason(), receipt.failureReason());
     }
 
     @Override
