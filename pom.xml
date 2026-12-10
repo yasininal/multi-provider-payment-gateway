@@ -14,13 +14,13 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!-- Java 17 hedefleyerek tum ekip uyelerinin (JDK 17/21/23) sorunsuz derlemesini saglariz -->
+        <!-- Target Java 17 bytecode so all JDK 17/21/23 environments build cleanly -->
         <maven.compiler.release>17</maven.compiler.release>
         <junit.version>5.11.3</junit.version>
     </properties>
 
     <dependencies>
-        <!-- JUnit 5: Bonus puan icin anlamli unit testler -->
+        <!-- JUnit 5 for unit and integration testing -->
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

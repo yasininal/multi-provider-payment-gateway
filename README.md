@@ -90,3 +90,11 @@ java -jar target/multi-provider-payment-gateway-1.0.0-SNAPSHOT.jar
 | `ADMIN` | `ADMIN-KEY-001` | Payments + Refunds |
 | `MERCHANT` | `MERCHANT-KEY-001` | Payments only (Refunds blocked by Proxy) |
 | `GUEST` | `GUEST-KEY-001` | Blocked by Proxy for both Payments and Refunds |
+
+## Team Members & Contributions
+
+| Member | Responsibilities |
+|---|---|
+| **Yasin Taha İnal** *(Team Representative)* | Project setup, core domain models & interfaces, **Strategy Pattern**, **Proxy Pattern**, `StrategyTest`, `ProxyTest`, documentation lead |
+| **Servet Çalikkılıç** | Simulated provider SDKs & **Adapter Pattern** (Stripe, PayPal, Iyzico), `AdapterTest`, Class & Adapter UML diagrams |
+| **Mehmet Emin Ejderha** | **Decorator Pattern** (Logging, FraudCheck, Retry), Swing GUI (`GatewayService`, `PaymentGatewayFrame`, `Main`), `DecoratorTest`, `GatewayServiceTest`, Decorator UML diagram |

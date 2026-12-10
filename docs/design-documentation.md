@@ -5,6 +5,14 @@
 **Language & Stack:** Java 17+, Apache Maven, Java Swing (GUI), JUnit 5  
 **Simulation Statement:** All payment providers, API keys, cards, and transactions are 100% simulated. No real payment APIs or credentials are used anywhere in the system.
 
+### Team Members & Contributions
+
+| Team Member | Role & Responsibilities | Design Patterns & Modules Owned |
+|---|---|---|
+| **Yasin Taha İnal** *(Team Representative)* | Project architecture, Maven setup, core domain models & interfaces, unit tests, documentation lead & integration | **Strategy Pattern** (`strategy/`, `CorePaymentProcessor`), **Proxy Pattern** (`proxy/`: `PaymentGatewayProxy`, `AccessControlPolicy`, `RateLimiter`), `model/`, `StrategyTest`, `ProxyTest`, Strategy & Proxy UML diagrams & trade-offs |
+| **Servet Çalikkılıç** | Simulated third-party provider SDKs, provider adapters, error/unit conversion, adapter tests & UML updates | **Adapter Pattern** (`provider/sdk/`, `provider/adapter/`: Stripe, PayPal, Iyzico SDKs & Adapters), `AdapterTest`, Overall Class Diagram updates, Adapter UML sequence diagram & trade-offs |
+| **Mehmet Emin Ejderha** | Cross-cutting decorator pipeline, interactive Swing GUI, composition root, decorator & integration tests | **Decorator Pattern** (`decorator/`: `PaymentProcessorDecorator`, `LoggingDecorator`, `FraudCheckDecorator`, `RetryDecorator`), Swing GUI (`ui/`: `GatewayService`, `PaymentGatewayFrame`, `Main`), `DecoratorTest`, `GatewayServiceTest`, Decorator UML sequence diagram & trade-offs |
+
 ---
 
 ## 1. Project Overview & Purpose
